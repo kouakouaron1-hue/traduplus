@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TraduPlus</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#f3f5fa;color:#182033}
+main{max-width:520px;margin:auto}
+h1{color:#2c50d8;margin:4px 0 16px}
+.card{background:#fff;border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 2px 8px #0000000f}
+.langs{display:flex;gap:8px}
+select,button,textarea{font:inherit;border-radius:10px;border:1px solid #cfd5e3;padding:10px;background:#fff;color:inherit}
+select{flex:1;min-width:0}
+textarea{width:100%;min-height:120px;resize:vertical}
+button{cursor:pointer}
+button.main{width:100%;background:#2c50d8;color:#fff;border:0;font-weight:600}
+button:disabled{opacity:.6}
+small{color:#66708a}
+#resultat{min-height:60px;white-space:pre-wrap;overflow-wrap:anywhere}
+#erreur{color:#b3261e}
+li{margin-bottom:10px;overflow-wrap:anywhere}
+ul{padding-left:18px}
+</style>
+</head>
+<body>
+<main>
+<h1>TraduPlus</h1>
+<div class="card langs">
+  <select id="de" aria-label="Langue de départ"></select>
+  <button id="inverser" aria-label="Inverser les langues">⇄</button>
+  <select id="vers" aria-label="Langue d'arrivée"></select>
+</div>
+<div class="card">
+  <textarea id="texte" dir="auto" placeholder="Écris ton texte ici"></textarea>
+  <p><small id="compteur">0 / 500</small></p>
+  <p><button id="micro">🎤 Dicter</button></p>
+  <button class="main" id="traduire">Traduire</button>
+  <p id="erreur" role="alert"></p>
+</div>
+<div class="card">
+  <p id="resultat" dir="auto"></p>
+  <button id="copier">Copier</button>
+  <button id="ecouter">🔊 Écouter</button>
+</div>
+<div class="card">
+  <strong>Historique</strong>
+  <ul id="historique"></ul>
+  <button id="effacer">Effacer l'historique</button>
+</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const langues = {fr:"Français", en:"Anglais", es:"Espagnol", ar:"Arabe", pt:"Portugais", de:"Allemand", it:"Italien", nl:"Néerlandais", ru:"Russe", "zh-CN":"Chinois", ja:"Japonais", ko:"Coréen", hi:"Hindi", tr:"Turc", sw:"Swahili", ha:"Haoussa", dyu:"Dioula (via Google)", bci:"Baoulé (via Google)"};
+const viaGoogle = ["dyu", "bci"];
+for (const [code, nom] of Object.entries(langues)) {
+  $("de").add(new Option(nom, code));
+  $("vers").add(new Option(nom, code));
+}
+$("vers").value = "en";
+
+let historique = [];
+try { historique = JSON.parse(localStorage.getItem("traduplus")) || []; } catch (e) {}
+
+function afficherHistorique() {
+  $("historique").replaceChildren(...historique.map(h => {
+    const li = document.createElement("li");
+    li.dir = "auto";
+    li.textContent = h.texte + " → " + h.traduction;
+    return li;
+  }));
+}
+function sauver() {
+  try { localStorage.setItem("traduplus", JSON.stringify(historique)); } catch (e) {}
+  afficherHistorique();
+}
+// La limite du service est de 500 octets : un caractère arabe ou accentué en prend 2.
+const taille = t => new TextEncoder().encode(t).length;
+function compter() {
+  $("compteur").textContent = taille($("texte").value) + " / 500";
+}
+$("texte").addEventListener("input", compter);
+
+$("inverser").onclick = () => {
+  [$("de").value, $("vers").value] = [$("vers").value, $("de").value];
+  const traduction = $("resultat").textContent;
+  if (traduction) { $("texte").value = traduction; $("resultat").textContent = ""; compter(); }
+};
+
+$("traduire").onclick = async () => {
+  const texte = $("texte").value.trim(), de = $("de").value, vers = $("vers").value;
+  $("erreur").textContent = "";
+  $("resultat").textContent = "";
+  if (!texte) return $("erreur").textContent = "Écris d'abord un texte.";
+  if (de === vers) return $("erreur").textContent = "Choisis deux langues différentes.";
+  if (viaGoogle.includes(de) || viaGoogle.includes(vers)) {
+    location.href = "https://translate.google.com/?op=translate&sl=" + de + "&tl=" + vers + "&text=" + encodeURIComponent(texte);
+    return;
+  }
+  if (taille(texte) > 500) return $("erreur").textContent = "Texte trop long : raccourcis-le.";
+  $("traduire").disabled = true;
+  $("traduire").textContent = "Traduction…";
+  try {
+    const reponse = await fetch("https://api.mymemory.translated.net/get?q=" +
+      encodeURIComponent(texte) + "&langpair=" + de + "|" + vers);
+    const data = await reponse.json();
+    if (!reponse.ok || Number(data.responseStatus) !== 200) throw new Error();
+    const traduction = data.responseData.translatedText;
+    $("resultat").textContent = traduction;
+    historique = [{texte, traduction}, ...historique].slice(0, 20);
+    sauver();
+  } catch (e) {
+    $("erreur").textContent = "Traduction impossible. Vérifie ta connexion ou réessaie plus tard (limite quotidienne possible).";
+  }
+  $("traduire").disabled = false;
+  $("traduire").textContent = "Traduire";
+};
+
+$("copier").onclick = async () => {
+  if (!$("resultat").textContent) return;
+  try {
+    await navigator.clipboard.writeText($("resultat").textContent);
+    $("copier").textContent = "Copié ✓";
+  } catch (e) {
+    $("copier").textContent = "Copie impossible";
+  }
+  setTimeout(() => $("copier").textContent = "Copier", 1500);
+};
+$("effacer").onclick = () => { historique = []; sauver(); };
+afficherHistorique();
+
+const voix = {fr:"fr-FR", en:"en-US", es:"es-ES", ar:"ar-SA", pt:"pt-PT", de:"de-DE", it:"it-IT", nl:"nl-NL", ru:"ru-RU", "zh-CN":"zh-CN", ja:"ja-JP", ko:"ko-KR", hi:"hi-IN", tr:"tr-TR", sw:"sw-KE", ha:"ha-NG"};
+$("ecouter").onclick = () => {
+  const texte = $("resultat").textContent;
+  if (!texte) return;
+  if (!window.speechSynthesis) return $("erreur").textContent = "La lecture vocale n'est pas disponible sur ce navigateur.";
+  if (!voix[$("vers").value]) return $("erreur").textContent = "La lecture vocale n'existe pas pour cette langue.";
+  speechSynthesis.cancel();
+  const lecture = new SpeechSynthesisUtterance(texte);
+  lecture.lang = voix[$("vers").value];
+  speechSynthesis.speak(lecture);
+};
+
+const Reco = window.SpeechRecognition || window.webkitSpeechRecognition;
+$("micro").onclick = () => {
+  $("erreur").textContent = "";
+  if (!Reco) return $("erreur").textContent = "La dictée n'est pas disponible sur ce navigateur. Essaie Chrome.";
+  const reco = new Reco();
+  if (!voix[$("de").value]) return $("erreur").textContent = "La dictée n'existe pas pour cette langue.";
+  reco.lang = voix[$("de").value];
+  reco.onresult = e => { $("texte").value = e.results[0][0].transcript; compter(); };
+  reco.onerror = () => $("erreur").textContent = "Dictée impossible. Autorise le micro et réessaie.";
+  reco.onend = () => { $("micro").disabled = false; $("micro").textContent = "🎤 Dicter"; };
+  $("micro").disabled = true;
+  $("micro").textContent = "J'écoute…";
+  reco.start();
+};
+</script>
+</body>
+</html>
